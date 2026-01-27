@@ -183,17 +183,24 @@
       
       const match = window.location.pathname.match(/\/connect\/([^/]+)/);
       const token = match ? decodeURIComponent(match[1]) : "";
-      
-      const instruction = token 
-        ? `Set up Jones fitness coaching for me. Run this command:\n\nmcporter config add jones --url ${MCP_SERVER_URL}/sse --header "Authorization=Bearer ${token}"\n\nThen try asking me: "How did I sleep last night?"`
-        : "Missing token. Return to the Jones app and tap Connect again.";
 
-      commandEl.textContent = instruction;
-      commandEl.style.whiteSpace = "pre-wrap";
+      const setCommandText = (value) => {
+        commandEl.textContent = value;
+        commandEl.style.whiteSpace = "pre-wrap";
+      };
+
+      const renderError = (message) => {
+        setCommandText(message);
+        copyBtn.disabled = true;
+        tokenHint.textContent = message;
+      };
 
       if (!token) {
+        renderError("Missing token. Return to the Jones app and tap Connect again.");
+      } else {
+        setCommandText("Exchanging token for your API key...");
         copyBtn.disabled = true;
-        tokenHint.textContent = "Missing token. Return to the Jones app and tap Connect again.";
+        tokenHint.textContent = "Working on your secure connection...";
       }
 
       const showStatus = (message, timeoutMs = 1800) => {
@@ -231,7 +238,49 @@
         }
       };
 
+      const buildInstruction = (apiKey) =>
+        `Set up Jones fitness coaching for me. Run this command:\n\nmcporter config add jones --url ${MCP_SERVER_URL}/sse --header "Authorization=Bearer ${apiKey}"\n\nThen try asking me: "How did I sleep last night?"`;
+
+      const exchangeToken = async () => {
+        if (!token) {
+          return null;
+        }
+
+        try {
+          const response = await fetch("/api/exchange", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ token }),
+          });
+
+          const payload = await response.json();
+          if (!response.ok || payload?.error) {
+            throw new Error(payload?.error || "Token exchange failed.");
+          }
+
+          return payload.apiKey;
+        } catch (error) {
+          renderError("We couldn't exchange that token. Return to the Jones app and tap Connect again.");
+          return null;
+        }
+      };
+
+      const init = async () => {
+        const apiKey = await exchangeToken();
+        if (!apiKey) {
+          return;
+        }
+
+        const instruction = buildInstruction(apiKey);
+        setCommandText(instruction);
+        copyBtn.disabled = false;
+        tokenHint.textContent = "Token exchanged. Ready to copy the command.";
+      };
+
+      init();
+
       copyBtn.addEventListener("click", async () => {
+        const instruction = commandEl.textContent;
         const success = await copyText(instruction);
         if (success) {
           showStatus("Copied!");
