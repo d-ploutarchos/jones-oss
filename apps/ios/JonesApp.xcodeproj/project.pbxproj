@@ -68,6 +68,7 @@
 		F4A0AF3880B7A9CE42FCF7FF /* AUTH03EmailEntryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7102609381FCA544B594DB9D /* AUTH03EmailEntryView.swift */; };
 		FDA98BED0AD647D9426EBCB1 /* SET09AboutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29B886B7855DFD22858E8FC7 /* SET09AboutView.swift */; };
 		FFC1EF4213AD0C8782185551 /* ONB01WelcomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE1AA593BB5BC90CB2BA096A /* ONB01WelcomeView.swift */; };
+		C02CEEC3A08845459945AA13 /* Sentry in Frameworks */ = {isa = PBXBuildFile; productRef = DA372D0C057B4361B7F2AF16 /* Sentry */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -143,6 +144,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				64686B8E080BC83B412B1C05 /* Clerk in Frameworks */,
+				C02CEEC3A08845459945AA13 /* Sentry in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -372,6 +374,7 @@
 				80FA0E049B8D445B6EEECFCC /* Sources */,
 				AA40C8DAD04A957780BE25BE /* Resources */,
 				38890D29D212BFBE9ED96592 /* Frameworks */,
+				72F3574176B5466D967D6298 /* Upload Debug Symbols to Sentry */,
 			);
 			buildRules = (
 			);
@@ -380,6 +383,7 @@
 			name = JonesApp;
 			packageProductDependencies = (
 				1F2119AD594E1F2E26FD6A9C /* Clerk */,
+				DA372D0C057B4361B7F2AF16 /* Sentry */,
 			);
 			productName = JonesApp;
 			productReference = FCB6D3DD2A662C14D9F01BA9 /* JonesApp.app */;
@@ -411,6 +415,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				1D8BD35AE8FA6AC587F312EF /* XCRemoteSwiftPackageReference "clerk-ios" */,
+				CCEF31FB39724A52B52ECA23 /* XCRemoteSwiftPackageReference "sentry-cocoa" */,
 			);
 			preferredProjectObjectVersion = 77;
 			projectDirPath = "";
@@ -581,6 +586,8 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.jones.JonesApp;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_USER_SCRIPT_SANDBOXING = "NO";
 			};
 			name = Release;
 		};
@@ -656,6 +663,8 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.jones.JonesApp;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_USER_SCRIPT_SANDBOXING = "NO";
 			};
 			name = Debug;
 		};
@@ -691,6 +700,14 @@
 				minimumVersion = 0.70.0;
 			};
 		};
+		CCEF31FB39724A52B52ECA23 /* XCRemoteSwiftPackageReference "sentry-cocoa" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/getsentry/sentry-cocoa/";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 8.0.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -699,7 +716,45 @@
 			package = 1D8BD35AE8FA6AC587F312EF /* XCRemoteSwiftPackageReference "clerk-ios" */;
 			productName = Clerk;
 		};
+		DA372D0C057B4361B7F2AF16 /* Sentry */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = CCEF31FB39724A52B52ECA23 /* XCRemoteSwiftPackageReference "sentry-cocoa" */;
+			productName = Sentry;
+		};
 /* End XCSwiftPackageProductDependency section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		72F3574176B5466D967D6298 /* Upload Debug Symbols to Sentry */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"${DWARF_DSYM_FOLDER_PATH}/${DWARF_DSYM_FILE_NAME}/Contents/Resources/DWARF/${TARGET_NAME}",
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# This script is responsible for uploading debug symbols and source context for Sentry.
+if [[ \"$(uname -m)\" == arm64 ]]; then
+  export PATH=\"/opt/homebrew/bin:$PATH\"
+fi
+
+if which sentry-cli >/dev/null; then
+  export SENTRY_ORG=jones-oss
+  export SENTRY_PROJECT=apple-ios
+  ERROR=$(sentry-cli debug-files upload --include-sources \"$DWARF_DSYM_FOLDER_PATH\" 2>&1 >/dev/null)
+  if [ ! $? -eq 0 ]; then
+    echo \"warning: sentry-cli - $ERROR\"
+  fi
+else
+  echo \"warning: sentry-cli not installed, download from https://github.com/getsentry/sentry-cli/releases\"
+fi
+";
+			name = "Upload Debug Symbols to Sentry";
+		};
+/* End PBXShellScriptBuildPhase section */
 	};
 	rootObject = 6291244196D2FD7847296098 /* Project object */;
 }
