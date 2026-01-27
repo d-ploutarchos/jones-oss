@@ -46,6 +46,7 @@ class SettingsViewModel: ObservableObject {
     // Dependencies (set by parent)
     var messagingService: MessagingService?
     var profileId: String?
+    var authService: AuthService?
 
     // Keys for UserDefaults
     private enum Keys {
@@ -272,8 +273,34 @@ class SettingsViewModel: ObservableObject {
         clawdbotError = nil
 
         do {
-            // Create ConvexClient
-            let convexClient = ConvexClient(deploymentURL: AppConfiguration.shared.convexURL)
+            // Get auth token for authenticated Convex calls (uses "convex" JWT template)
+            let authToken = await authService?.getConvexToken()
+            print("[SettingsViewModel] Auth token: \(authToken != nil ? "present (\(authToken!.prefix(20))...)" : "nil")")
+            
+            // Debug: decode JWT to see issuer/audience
+            if let token = authToken {
+                let parts = token.split(separator: ".")
+                if parts.count >= 2 {
+                    var base64 = String(parts[1])
+                    // Add padding if needed
+                    while base64.count % 4 != 0 { base64 += "=" }
+                    if let data = Data(base64Encoded: base64),
+                       let json = String(data: data, encoding: .utf8) {
+                        print("[SettingsViewModel] JWT payload: \(json)")
+                    }
+                }
+            }
+            
+            guard let token = authToken else {
+                print("[SettingsViewModel] No auth token available")
+                clawdbotError = "Not authenticated. Please sign in again."
+                isConnectingClawdbot = false
+                return
+            }
+            
+            // Create ConvexClient with auth
+            let convexClient = ConvexClient(deploymentURL: AppConfiguration.shared.convexURL, authToken: token)
+            print("[SettingsViewModel] Calling generateConnectToken...")
 
             // Call mutation to generate connect token
             struct GenerateTokenResult: Codable {
@@ -285,9 +312,10 @@ class SettingsViewModel: ObservableObject {
                 "src/connect:generateConnectToken",
                 args: [:]
             )
+            print("[SettingsViewModel] Got connect token: \(result.token.prefix(10))...")
 
             // Open Safari to the connect page
-            let connectURL = URL(string: "https://jones.fitness/connect/\(result.token)")!
+            let connectURL = URL(string: "https://jones-connect.vercel.app/connect/\(result.token)")!
 
             #if os(iOS)
             await MainActor.run {
@@ -299,7 +327,13 @@ class SettingsViewModel: ObservableObject {
 
         } catch {
             print("[SettingsViewModel] Failed to generate Clawdbot connect token: \(error)")
-            clawdbotError = "Failed to generate connection token. Please try again."
+            print("[SettingsViewModel] Error type: \(type(of: error))")
+            if let convexError = error as? ConvexClient.ConvexError {
+                print("[SettingsViewModel] Convex error message: \(convexError.message)")
+                clawdbotError = convexError.message
+            } else {
+                clawdbotError = "Failed to generate connection token: \(error.localizedDescription)"
+            }
         }
 
         isConnectingClawdbot = false

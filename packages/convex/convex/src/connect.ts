@@ -27,13 +27,30 @@ export const generateConnectToken = mutation({
       throw new Error("Not authenticated");
     }
 
-    // Get user profile
-    const profile = await ctx.db
+    // Extract the subject (user ID) from tokenIdentifier
+    // Convex returns "issuer|subject" format, but iOS stores just the subject
+    const tokenIdentifier = identity.tokenIdentifier;
+    const subject = tokenIdentifier.includes("|") 
+      ? tokenIdentifier.split("|")[1] 
+      : tokenIdentifier;
+
+    // Get user profile - try both formats for compatibility
+    let profile = await ctx.db
       .query("profiles")
       .withIndex("by_tokenIdentifier", (q) =>
-        q.eq("tokenIdentifier", identity.tokenIdentifier)
+        q.eq("tokenIdentifier", subject)
       )
       .first();
+    
+    // Fallback to full tokenIdentifier if not found
+    if (!profile) {
+      profile = await ctx.db
+        .query("profiles")
+        .withIndex("by_tokenIdentifier", (q) =>
+          q.eq("tokenIdentifier", tokenIdentifier)
+        )
+        .first();
+    }
 
     if (!profile) {
       throw new Error("Profile not found");

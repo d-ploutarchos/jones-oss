@@ -51,7 +51,14 @@ module.exports = async (req, res) => {
     }
 
     res.setHeader("Cache-Control", "no-store");
-    return res.status(200).json({ apiKey: payload.value });
+    
+    // payload.value contains the full Convex response: { valid, apiKey, userId, mcpUrl, ... }
+    const result = payload.value;
+    if (!result?.valid || !result?.apiKey) {
+      return res.status(400).json({ error: result?.error || "Token exchange failed" });
+    }
+    
+    return res.status(200).json({ apiKey: result.apiKey });
   } catch (error) {
     return res.status(500).json({ error: "Token exchange failed" });
   }

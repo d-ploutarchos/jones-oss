@@ -10,6 +10,7 @@ public class ConvexClient: NSObject, URLSessionDelegate, URLSessionTaskDelegate,
     private let session: URLSession
     private let enableBackgroundUploads: Bool
     private let backgroundSessionIdentifier: String
+    private let authToken: String?
     private let pendingQueue = DispatchQueue(label: "com.jones.convex.pending")
     private lazy var backgroundSession: URLSession? = {
         guard enableBackgroundUploads else { return nil }
@@ -63,13 +64,14 @@ public class ConvexClient: NSObject, URLSessionDelegate, URLSessionTaskDelegate,
 
     // MARK: - Initialization
 
-    public init(deploymentURL: String, enableBackgroundUploads: Bool = false, backgroundSessionIdentifier: String = "com.jones.convex.background") {
+    public init(deploymentURL: String, enableBackgroundUploads: Bool = false, backgroundSessionIdentifier: String = "com.jones.convex.background", authToken: String? = nil) {
         guard let url = URL(string: deploymentURL) else {
             fatalError("Invalid Convex deployment URL: \(deploymentURL)")
         }
         self.baseURL = url
         self.enableBackgroundUploads = enableBackgroundUploads
         self.backgroundSessionIdentifier = backgroundSessionIdentifier
+        self.authToken = authToken
 
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 30
@@ -226,6 +228,9 @@ public class ConvexClient: NSObject, URLSessionDelegate, URLSessionTaskDelegate,
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        if let token = authToken {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
 
         let body: [String: Any] = [
             "path": functionPath,
@@ -276,6 +281,9 @@ public class ConvexClient: NSObject, URLSessionDelegate, URLSessionTaskDelegate,
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        if let token = authToken {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
 
         let body: [String: Any] = [
             "path": functionPath,

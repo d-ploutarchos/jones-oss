@@ -90,14 +90,14 @@ const TOOLS = [
       properties: {
         userId: {
           type: "string",
-          description: "The user's Convex profile ID",
+          description: "The user's Convex profile ID (optional when using API key auth)",
         },
         date: {
           type: "string",
           description: "ISO date string (YYYY-MM-DD). Defaults to today.",
         },
       },
-      required: ["userId"],
+      required: [],
     },
   },
   {
@@ -111,14 +111,14 @@ const TOOLS = [
       properties: {
         userId: {
           type: "string",
-          description: "The user's Convex profile ID",
+          description: "The user's Convex profile ID (optional when using API key auth)",
         },
         date: {
           type: "string",
           description: "ISO date string (YYYY-MM-DD). Defaults to today.",
         },
       },
-      required: ["userId"],
+      required: [],
     },
   },
   {
@@ -131,14 +131,14 @@ const TOOLS = [
       properties: {
         userId: {
           type: "string",
-          description: "The user's Convex profile ID",
+          description: "The user's Convex profile ID (optional when using API key auth)",
         },
         days: {
           type: "number",
           description: "Number of days to look back. Defaults to 7.",
         },
       },
-      required: ["userId"],
+      required: [],
     },
   },
   {
@@ -152,10 +152,10 @@ const TOOLS = [
       properties: {
         userId: {
           type: "string",
-          description: "The user's Convex profile ID",
+          description: "The user's Convex profile ID (optional when using API key auth)",
         },
       },
-      required: ["userId"],
+      required: [],
     },
   },
   {
@@ -168,10 +168,10 @@ const TOOLS = [
       properties: {
         userId: {
           type: "string",
-          description: "The user's Convex profile ID",
+          description: "The user's Convex profile ID (optional when using API key auth)",
         },
       },
-      required: ["userId"],
+      required: [],
     },
   },
   {
@@ -185,14 +185,14 @@ const TOOLS = [
       properties: {
         userId: {
           type: "string",
-          description: "The user's Convex profile ID",
+          description: "The user's Convex profile ID (optional when using API key auth)",
         },
         workoutLogId: {
           type: "string",
           description: "The workout log ID (from workout_completed event or getRecentActivity)",
         },
       },
-      required: ["userId", "workoutLogId"],
+      required: ["workoutLogId"],
     },
   },
 ];
@@ -201,8 +201,15 @@ const TOOLS = [
 // MCP SERVER SETUP
 // =============================================================================
 
-// Create MCP server instance (reused for all connections)
-function createMCPServer(): Server {
+// Create MCP server instance with optional default userId from auth
+function createMCPServer(defaultUserId?: string): Server {
+  // Helper to get userId from args or default to authenticated user
+  const getUserId = (args: any): string => {
+    if (args?.userId) return args.userId as string;
+    if (defaultUserId) return defaultUserId;
+    throw new Error("userId is required (not authenticated with API key)");
+  };
+
   const server = new Server(
     {
       name: "jones-coach-mcp",
@@ -228,7 +235,7 @@ function createMCPServer(): Server {
       switch (name) {
         case "metrics.getOvernightSummary": {
           const result = await convex.query("src/metrics:getOvernightSummary" as any, {
-            userId: args?.userId as string,
+            userId: getUserId(args),
             date: args?.date as string | undefined,
           });
           return {
@@ -238,7 +245,7 @@ function createMCPServer(): Server {
 
         case "metrics.getReadinessScore": {
           const result = await convex.query("src/metrics:getReadinessScore" as any, {
-            userId: args?.userId as string,
+            userId: getUserId(args),
             date: args?.date as string | undefined,
           });
           return {
@@ -248,7 +255,7 @@ function createMCPServer(): Server {
 
         case "metrics.getRecentActivity": {
           const result = await convex.query("src/metrics:getRecentActivity" as any, {
-            userId: args?.userId as string,
+            userId: getUserId(args),
             days: args?.days as number | undefined,
           });
           return {
@@ -258,7 +265,7 @@ function createMCPServer(): Server {
 
         case "metrics.getTodayStatus": {
           const result = await convex.query("src/metrics:getTodayStatus" as any, {
-            userId: args?.userId as string,
+            userId: getUserId(args),
           });
           return {
             content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
@@ -267,7 +274,7 @@ function createMCPServer(): Server {
 
         case "profile.getBasics": {
           const profile = await convex.query("src/profiles:getByUserId" as any, {
-            userId: args?.userId as string,
+            userId: getUserId(args),
           });
 
           if (!profile) {
@@ -295,7 +302,7 @@ function createMCPServer(): Server {
 
         case "metrics.getWorkoutDetails": {
           const result = await convex.query("src/metrics:getWorkoutDetails" as any, {
-            userId: args?.userId as string,
+            userId: getUserId(args),
             workoutLogId: args?.workoutLogId as string,
           });
 
@@ -464,10 +471,10 @@ app.post("/api/call", requireAuth, express.json(), async (req: Request, res: Res
 
 // SSE connection endpoint - establishes MCP connection
 app.get("/sse", requireAuth, async (req: Request, res: Response) => {
-  console.log("[MCP] New SSE connection request");
+  console.log(`[MCP] New SSE connection request (userId: ${req.userId || "none"})`);
 
-  // Create a new MCP server instance for this connection
-  const server = createMCPServer();
+  // Create a new MCP server instance for this connection with the authenticated user
+  const server = createMCPServer(req.userId);
 
   // Create SSE transport
   const transport = new SSEServerTransport("/messages", res);

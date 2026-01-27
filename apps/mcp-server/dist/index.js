@@ -10,7 +10,8 @@
  *   GET  /health   - Health check (no auth)
  *
  * Authentication:
- *   Requires bearer token in Authorization header matching MCP_AUTH_TOKEN env var.
+ *   Requires bearer token in Authorization header matching MCP_AUTH_TOKEN env var
+ *   or a valid Convex API key.
  */
 import express from "express";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -24,24 +25,32 @@ if (!convexUrl) {
     process.exit(1);
 }
 const mcpAuthToken = process.env.MCP_AUTH_TOKEN;
-if (!mcpAuthToken) {
-    console.error("MCP_AUTH_TOKEN environment variable is required");
-    process.exit(1);
-}
 const convex = new ConvexHttpClient(convexUrl);
 // =============================================================================
 // AUTH MIDDLEWARE
 // =============================================================================
-function requireAuth(req, res, next) {
+async function requireAuth(req, res, next) {
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
         return res.status(401).json({ error: "Missing or invalid Authorization header" });
     }
     const token = authHeader.substring(7); // Remove "Bearer " prefix
-    if (token !== mcpAuthToken) {
-        return res.status(403).json({ error: "Invalid authentication token" });
+    if (mcpAuthToken && token === mcpAuthToken) {
+        return next();
     }
-    next();
+    try {
+        const result = await convex.query("src/connect:validateApiKey", { apiKey: token });
+        if (!result.valid) {
+            return res.status(403).json({ error: result.error });
+        }
+        req.userId = result.userId;
+        await convex.mutation("src/connect:updateApiKeyLastUsed", { apiKey: token });
+        return next();
+    }
+    catch (error) {
+        console.error("Auth validation failed", error);
+        return res.status(500).json({ error: "Authentication validation failed" });
+    }
 }
 // =============================================================================
 // TOOL DEFINITIONS (Data-Only)
@@ -57,14 +66,14 @@ const TOOLS = [
             properties: {
                 userId: {
                     type: "string",
-                    description: "The user's Convex profile ID",
+                    description: "The user's Convex profile ID (optional when using API key auth)",
                 },
                 date: {
                     type: "string",
                     description: "ISO date string (YYYY-MM-DD). Defaults to today.",
                 },
             },
-            required: ["userId"],
+            required: [],
         },
     },
     {
@@ -77,14 +86,14 @@ const TOOLS = [
             properties: {
                 userId: {
                     type: "string",
-                    description: "The user's Convex profile ID",
+                    description: "The user's Convex profile ID (optional when using API key auth)",
                 },
                 date: {
                     type: "string",
                     description: "ISO date string (YYYY-MM-DD). Defaults to today.",
                 },
             },
-            required: ["userId"],
+            required: [],
         },
     },
     {
@@ -96,14 +105,14 @@ const TOOLS = [
             properties: {
                 userId: {
                     type: "string",
-                    description: "The user's Convex profile ID",
+                    description: "The user's Convex profile ID (optional when using API key auth)",
                 },
                 days: {
                     type: "number",
                     description: "Number of days to look back. Defaults to 7.",
                 },
             },
-            required: ["userId"],
+            required: [],
         },
     },
     {
@@ -116,10 +125,10 @@ const TOOLS = [
             properties: {
                 userId: {
                     type: "string",
-                    description: "The user's Convex profile ID",
+                    description: "The user's Convex profile ID (optional when using API key auth)",
                 },
             },
-            required: ["userId"],
+            required: [],
         },
     },
     {
@@ -131,10 +140,10 @@ const TOOLS = [
             properties: {
                 userId: {
                     type: "string",
-                    description: "The user's Convex profile ID",
+                    description: "The user's Convex profile ID (optional when using API key auth)",
                 },
             },
-            required: ["userId"],
+            required: [],
         },
     },
     {
@@ -147,22 +156,30 @@ const TOOLS = [
             properties: {
                 userId: {
                     type: "string",
-                    description: "The user's Convex profile ID",
+                    description: "The user's Convex profile ID (optional when using API key auth)",
                 },
                 workoutLogId: {
                     type: "string",
                     description: "The workout log ID (from workout_completed event or getRecentActivity)",
                 },
             },
-            required: ["userId", "workoutLogId"],
+            required: ["workoutLogId"],
         },
     },
 ];
 // =============================================================================
 // MCP SERVER SETUP
 // =============================================================================
-// Create MCP server instance (reused for all connections)
-function createMCPServer() {
+// Create MCP server instance with optional default userId from auth
+function createMCPServer(defaultUserId) {
+    // Helper to get userId from args or default to authenticated user
+    const getUserId = (args) => {
+        if (args?.userId)
+            return args.userId;
+        if (defaultUserId)
+            return defaultUserId;
+        throw new Error("userId is required (not authenticated with API key)");
+    };
     const server = new Server({
         name: "jones-coach-mcp",
         version: "1.0.0",
@@ -182,7 +199,7 @@ function createMCPServer() {
             switch (name) {
                 case "metrics.getOvernightSummary": {
                     const result = await convex.query("src/metrics:getOvernightSummary", {
-                        userId: args?.userId,
+                        userId: getUserId(args),
                         date: args?.date,
                     });
                     return {
@@ -191,7 +208,7 @@ function createMCPServer() {
                 }
                 case "metrics.getReadinessScore": {
                     const result = await convex.query("src/metrics:getReadinessScore", {
-                        userId: args?.userId,
+                        userId: getUserId(args),
                         date: args?.date,
                     });
                     return {
@@ -200,7 +217,7 @@ function createMCPServer() {
                 }
                 case "metrics.getRecentActivity": {
                     const result = await convex.query("src/metrics:getRecentActivity", {
-                        userId: args?.userId,
+                        userId: getUserId(args),
                         days: args?.days,
                     });
                     return {
@@ -209,7 +226,7 @@ function createMCPServer() {
                 }
                 case "metrics.getTodayStatus": {
                     const result = await convex.query("src/metrics:getTodayStatus", {
-                        userId: args?.userId,
+                        userId: getUserId(args),
                     });
                     return {
                         content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
@@ -217,7 +234,7 @@ function createMCPServer() {
                 }
                 case "profile.getBasics": {
                     const profile = await convex.query("src/profiles:getByUserId", {
-                        userId: args?.userId,
+                        userId: getUserId(args),
                     });
                     if (!profile) {
                         return {
@@ -241,7 +258,7 @@ function createMCPServer() {
                 }
                 case "metrics.getWorkoutDetails": {
                     const result = await convex.query("src/metrics:getWorkoutDetails", {
-                        userId: args?.userId,
+                        userId: getUserId(args),
                         workoutLogId: args?.workoutLogId,
                     });
                     if (!result) {
@@ -272,6 +289,76 @@ function createMCPServer() {
     return server;
 }
 // =============================================================================
+// DIRECT TOOL CALL HANDLER (stateless, for REST API)
+// =============================================================================
+async function callToolDirect(name, args) {
+    try {
+        switch (name) {
+            case "metrics.getOvernightSummary": {
+                const result = await convex.query("src/metrics:getOvernightSummary", {
+                    userId: args?.userId,
+                    date: args?.date,
+                });
+                return { content: JSON.stringify(result, null, 2) };
+            }
+            case "metrics.getReadinessScore": {
+                const result = await convex.query("src/metrics:getReadinessScore", {
+                    userId: args?.userId,
+                    date: args?.date,
+                });
+                return { content: JSON.stringify(result, null, 2) };
+            }
+            case "metrics.getRecentActivity": {
+                const result = await convex.query("src/metrics:getRecentActivity", {
+                    userId: args?.userId,
+                    days: args?.days,
+                });
+                return { content: JSON.stringify(result, null, 2) };
+            }
+            case "metrics.getTodayStatus": {
+                const result = await convex.query("src/metrics:getTodayStatus", {
+                    userId: args?.userId,
+                });
+                return { content: JSON.stringify(result, null, 2) };
+            }
+            case "profile.getBasics": {
+                const profile = await convex.query("src/profiles:getByUserId", {
+                    userId: args?.userId,
+                });
+                if (!profile) {
+                    return { content: "Profile not found", isError: true };
+                }
+                const basics = {
+                    name: profile.name,
+                    timezone: profile.timezone,
+                    primaryGoal: profile.primaryGoal,
+                    goals: profile.goals,
+                    units: profile.units,
+                    status: profile.status,
+                    lastActiveAt: profile.lastActiveAt,
+                };
+                return { content: JSON.stringify(basics, null, 2) };
+            }
+            case "metrics.getWorkoutDetails": {
+                const result = await convex.query("src/metrics:getWorkoutDetails", {
+                    userId: args?.userId,
+                    workoutLogId: args?.workoutLogId,
+                });
+                if (!result) {
+                    return { content: "Workout not found or access denied", isError: true };
+                }
+                return { content: JSON.stringify(result, null, 2) };
+            }
+            default:
+                return { content: `Unknown tool: ${name}`, isError: true };
+        }
+    }
+    catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return { content: `Error: ${message}`, isError: true };
+    }
+}
+// =============================================================================
 // HTTP SERVER WITH SSE TRANSPORT
 // =============================================================================
 const app = express();
@@ -288,11 +375,35 @@ app.get("/health", (req, res) => {
         activeSessions: sessions.size,
     });
 });
+// =============================================================================
+// REST API ENDPOINTS (stateless, for direct tool calls)
+// =============================================================================
+// List available tools
+app.get("/api/tools", requireAuth, (req, res) => {
+    res.json({ tools: TOOLS });
+});
+// Call a tool directly (stateless)
+app.post("/api/call", requireAuth, express.json(), async (req, res) => {
+    const { tool, args } = req.body;
+    if (!tool) {
+        return res.status(400).json({ error: "Missing 'tool' in request body" });
+    }
+    const result = await callToolDirect(tool, args || {});
+    if (result.isError) {
+        return res.status(400).json({ error: result.content });
+    }
+    try {
+        res.json({ result: JSON.parse(result.content) });
+    }
+    catch {
+        res.json({ result: result.content });
+    }
+});
 // SSE connection endpoint - establishes MCP connection
 app.get("/sse", requireAuth, async (req, res) => {
-    console.log("[MCP] New SSE connection request");
-    // Create a new MCP server instance for this connection
-    const server = createMCPServer();
+    console.log(`[MCP] New SSE connection request (userId: ${req.userId || "none"})`);
+    // Create a new MCP server instance for this connection with the authenticated user
+    const server = createMCPServer(req.userId);
     // Create SSE transport
     const transport = new SSEServerTransport("/messages", res);
     // Store session
@@ -337,7 +448,9 @@ app.post("/messages", requireAuth, async (req, res) => {
 const port = process.env.PORT || 3000;
 app.listen(port, () => {
     console.log(`Jones Coach MCP Server running on port ${port}`);
-    console.log(`  SSE endpoint: http://localhost:${port}/sse`);
-    console.log(`  Messages endpoint: http://localhost:${port}/messages`);
+    console.log(`  MCP SSE endpoint: http://localhost:${port}/sse`);
+    console.log(`  MCP Messages endpoint: http://localhost:${port}/messages`);
+    console.log(`  REST API tools: http://localhost:${port}/api/tools`);
+    console.log(`  REST API call: http://localhost:${port}/api/call`);
     console.log(`  Health check: http://localhost:${port}/health`);
 });

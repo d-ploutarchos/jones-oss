@@ -287,6 +287,23 @@ final class AuthService: ObservableObject {
 
         return try? await clerk.session?.getToken()?.jwt
     }
+    
+    /// Get a session token for Convex API calls (requires "convex" JWT template in Clerk Dashboard)
+    func getConvexToken() async -> String? {
+        guard configuration.isClerkConfigured else {
+            return "demo_token"
+        }
+
+        do {
+            let token = try await clerk.session?.getToken(.init(template: "convex"))
+            print("[AuthService] getConvexToken success, jwt length: \(token?.jwt.count ?? 0)")
+            return token?.jwt
+        } catch {
+            print("[AuthService] getConvexToken error: \(error)")
+            // Fallback to regular token if template fails
+            return try? await clerk.session?.getToken()?.jwt
+        }
+    }
 
     // MARK: - Private
 

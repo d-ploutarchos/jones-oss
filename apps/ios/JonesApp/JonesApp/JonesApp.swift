@@ -31,6 +31,7 @@ struct JonesApp: App {
 
                     // Wire up settingsViewModel dependencies
                     settingsViewModel.messagingService = messagingService
+                    settingsViewModel.authService = authService
                     settingsViewModel.onSignOut = {
                         print("[JonesApp] onSignOut callback triggered")
                         Task { @MainActor in
