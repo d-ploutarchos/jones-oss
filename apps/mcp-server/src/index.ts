@@ -313,6 +313,88 @@ function createMCPServer(): Server {
 }
 
 // =============================================================================
+// DIRECT TOOL CALL HANDLER (stateless, for REST API)
+// =============================================================================
+
+async function callToolDirect(name: string, args: Record<string, any>): Promise<{ content: string; isError?: boolean }> {
+  try {
+    switch (name) {
+      case "metrics.getOvernightSummary": {
+        const result = await convex.query("src/metrics:getOvernightSummary" as any, {
+          userId: args?.userId as string,
+          date: args?.date as string | undefined,
+        });
+        return { content: JSON.stringify(result, null, 2) };
+      }
+
+      case "metrics.getReadinessScore": {
+        const result = await convex.query("src/metrics:getReadinessScore" as any, {
+          userId: args?.userId as string,
+          date: args?.date as string | undefined,
+        });
+        return { content: JSON.stringify(result, null, 2) };
+      }
+
+      case "metrics.getRecentActivity": {
+        const result = await convex.query("src/metrics:getRecentActivity" as any, {
+          userId: args?.userId as string,
+          days: args?.days as number | undefined,
+        });
+        return { content: JSON.stringify(result, null, 2) };
+      }
+
+      case "metrics.getTodayStatus": {
+        const result = await convex.query("src/metrics:getTodayStatus" as any, {
+          userId: args?.userId as string,
+        });
+        return { content: JSON.stringify(result, null, 2) };
+      }
+
+      case "profile.getBasics": {
+        const profile = await convex.query("src/profiles:getByUserId" as any, {
+          userId: args?.userId as string,
+        });
+
+        if (!profile) {
+          return { content: "Profile not found", isError: true };
+        }
+
+        const basics = {
+          name: profile.name,
+          timezone: profile.timezone,
+          primaryGoal: profile.primaryGoal,
+          goals: profile.goals,
+          units: profile.units,
+          status: profile.status,
+          lastActiveAt: profile.lastActiveAt,
+        };
+
+        return { content: JSON.stringify(basics, null, 2) };
+      }
+
+      case "metrics.getWorkoutDetails": {
+        const result = await convex.query("src/metrics:getWorkoutDetails" as any, {
+          userId: args?.userId as string,
+          workoutLogId: args?.workoutLogId as string,
+        });
+
+        if (!result) {
+          return { content: "Workout not found or access denied", isError: true };
+        }
+
+        return { content: JSON.stringify(result, null, 2) };
+      }
+
+      default:
+        return { content: `Unknown tool: ${name}`, isError: true };
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { content: `Error: ${message}`, isError: true };
+  }
+}
+
+// =============================================================================
 // HTTP SERVER WITH SSE TRANSPORT
 // =============================================================================
 
@@ -331,6 +413,36 @@ app.get("/health", (req: Request, res: Response) => {
     timestamp: new Date().toISOString(),
     activeSessions: sessions.size,
   });
+});
+
+// =============================================================================
+// REST API ENDPOINTS (stateless, for direct tool calls)
+// =============================================================================
+
+// List available tools
+app.get("/api/tools", requireAuth, (req: Request, res: Response) => {
+  res.json({ tools: TOOLS });
+});
+
+// Call a tool directly (stateless)
+app.post("/api/call", requireAuth, express.json(), async (req: Request, res: Response) => {
+  const { tool, args } = req.body;
+
+  if (!tool) {
+    return res.status(400).json({ error: "Missing 'tool' in request body" });
+  }
+
+  const result = await callToolDirect(tool, args || {});
+  
+  if (result.isError) {
+    return res.status(400).json({ error: result.content });
+  }
+
+  try {
+    res.json({ result: JSON.parse(result.content) });
+  } catch {
+    res.json({ result: result.content });
+  }
 });
 
 // SSE connection endpoint - establishes MCP connection
@@ -392,7 +504,9 @@ const port = process.env.PORT || 3000;
 
 app.listen(port, () => {
   console.log(`Jones Coach MCP Server running on port ${port}`);
-  console.log(`  SSE endpoint: http://localhost:${port}/sse`);
-  console.log(`  Messages endpoint: http://localhost:${port}/messages`);
+  console.log(`  MCP SSE endpoint: http://localhost:${port}/sse`);
+  console.log(`  MCP Messages endpoint: http://localhost:${port}/messages`);
+  console.log(`  REST API tools: http://localhost:${port}/api/tools`);
+  console.log(`  REST API call: http://localhost:${port}/api/call`);
   console.log(`  Health check: http://localhost:${port}/health`);
 });
