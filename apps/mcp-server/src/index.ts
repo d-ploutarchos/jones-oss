@@ -60,13 +60,13 @@ async function requireAuth(req: Request, res: Response, next: NextFunction) {
   }
 
   try {
-    const result = await convex.query("src/connect:validateApiKey", { apiKey: token });
+    const result = await convex.query("src/connect:validateApiKey" as any, { apiKey: token });
     if (!result.valid) {
       return res.status(403).json({ error: result.error });
     }
 
     req.userId = result.userId;
-    await convex.mutation("src/connect:updateApiKeyLastUsed", { apiKey: token });
+    await convex.mutation("src/connect:updateApiKeyLastUsed" as any, { apiKey: token });
     return next();
   } catch (error) {
     console.error("Auth validation failed", error);
