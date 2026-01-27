@@ -247,27 +247,11 @@ struct MainTabView: View {
     }
 
     private func launchChat() {
-        if settingsViewModel.isTelegramLinked {
-            openTelegram()
-        } else {
-            showMessagingSheet = true
-        }
+        // For Clawdbot: Show connected accounts screen where users can manage their coach connection
+        showMessagingSheet = true
 
         if selectedTab != 0 {
             selectedTab = 0
-        }
-    }
-
-    private func openTelegram() {
-        let botUsername = AppConfiguration.shared.telegramBotUsername.replacingOccurrences(of: "@", with: "")
-        if let url = URL(string: "tg://resolve?domain=\(botUsername)") {
-            UIApplication.shared.open(url) { success in
-                if !success {
-                    if let webURL = URL(string: "https://t.me/\(botUsername)") {
-                        UIApplication.shared.open(webURL)
-                    }
-                }
-            }
         }
     }
 }

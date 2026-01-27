@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// Messenger selection screen - matches React design exactly
+/// Connect Coach screen - Clawdbot-agnostic channel setup
+/// Replaces messenger selection with generic "Connect your coach" flow
 struct ONB19MessengerSelectionView: View {
     @EnvironmentObject var viewModel: OnboardingViewModel
-    @State private var selected: MessengerType?
+    @State private var isConnecting = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -12,50 +13,56 @@ struct ONB19MessengerSelectionView: View {
             Spacer(minLength: 24)
 
             VStack(spacing: JSpacing.lg) {
-                // Title: 22/600, #1A1A1A, lineHeight 1.3
-                Text("This is where we'll talk")
+                // Title
+                Text("Connect your coach")
                     .font(.system(size: 22, weight: .semibold))
                     .foregroundColor(Color(hex: "#1A1A1A"))
                     .lineSpacing(22 * 0.3)
                     .multilineTextAlignment(.center)
 
-                // Subtitle: 15/400, #888888, marginTop 12, lineHeight 1.5
-                Text("I send your morning briefing, post-workout feedback, and coaching through your favorite messenger.")
+                // Subtitle
+                Text("I'll send you morning briefings, post-workout feedback, and personalized coaching through your preferred messaging app.")
                     .font(.system(size: 15, weight: .regular))
                     .foregroundColor(Color(hex: "#888888"))
                     .lineSpacing(15 * 0.5)
                     .multilineTextAlignment(.center)
 
-                // Options with SelectionButton styling (text-only, no icons)
-                VStack(spacing: 12) {
-                    // Telegram
-                    SelectionButton(
-                        title: "Telegram",
-                        subtitle: "Fast, secure messaging",
-                        isSelected: selected == .telegram,
-                        action: { selected = .telegram }
+                // Channel options info
+                VStack(spacing: 16) {
+                    ChannelFeature(
+                        emoji: "💬",
+                        title: "Message Anywhere",
+                        description: "Telegram, WhatsApp, Discord, SMS — you choose"
                     )
-
-                    // WhatsApp
-                    SelectionButton(
-                        title: "WhatsApp",
-                        subtitle: "Familiar and easy",
-                        isSelected: selected == .whatsapp,
-                        action: { selected = .whatsapp }
+                    
+                    ChannelFeature(
+                        emoji: "🔔",
+                        title: "Smart Notifications",
+                        description: "Timely insights when you need them"
+                    )
+                    
+                    ChannelFeature(
+                        emoji: "🔐",
+                        title: "Your Data, Your Control",
+                        description: "Full privacy with encrypted messaging"
                     )
                 }
+                .padding(.vertical, JSpacing.md)
             }
             .padding(.horizontal, JSpacing.screenHorizontal)
 
             Spacer(minLength: 24)
 
-            // CTA: Dynamic label based on selection
+            // CTA
             JButton(
-                title: ctaTitle,
-                isEnabled: selected != nil,
+                title: isConnecting ? "Connecting..." : "Connect Coach",
+                isEnabled: !isConnecting,
                 action: {
-                    if let messenger = selected {
-                        viewModel.setMessengerType(messenger)
+                    isConnecting = true
+                    // In production, this would open Clawdbot channel linking
+                    // For now, we'll just mark as connected and continue
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                        viewModel.markCoachConnected()
                         viewModel.navigateNext()
                     }
                 }
@@ -64,73 +71,33 @@ struct ONB19MessengerSelectionView: View {
             .padding(.bottom, 40)
         }
         .background(Color.white)
-        .onAppear {
-            selected = viewModel.state.messengerType
-        }
-    }
-
-    private var ctaTitle: String {
-        switch selected {
-        case .telegram:
-            return "Connect Telegram"
-        case .whatsapp:
-            return "Connect WhatsApp"
-        case .none:
-            return "Continue"
-        }
     }
 }
 
-/// Selection button matching React design exactly
-/// - Min height 64 (with subtitle), padding 16×18, radius 14
-/// - Border: selected 2px #1A1A1A, unselected 1px #E5E5E5
-/// - Label: 16, weight 500 (600 when selected), color #1A1A1A
-/// - Subtitle: 14, color #8A8A8A, marginTop 3
-/// - Radio: 24px circle, thick 7px border when selected, 1.5px #D0D0D0 when not
-private struct SelectionButton: View {
+/// Channel feature row
+private struct ChannelFeature: View {
+    let emoji: String
     let title: String
-    let subtitle: String
-    let isSelected: Bool
-    let action: () -> Void
-
+    let description: String
+    
     var body: some View {
-        Button(action: action) {
-            HStack {
-                // Labels (text only, no icon)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(.system(size: 16, weight: isSelected ? .semibold : .medium))
-                        .foregroundColor(Color(hex: "#1A1A1A"))
-
-                    Text(subtitle)
-                        .font(.system(size: 14, weight: .regular))
-                        .foregroundColor(Color(hex: "#8A8A8A"))
-                }
-
-                Spacer()
-
-                // Radio button: thick border when selected, no inner dot
-                Circle()
-                    .stroke(
-                        isSelected ? Color(hex: "#1A1A1A") : Color(hex: "#D0D0D0"),
-                        lineWidth: isSelected ? 7 : 1.5
-                    )
-                    .frame(width: 24, height: 24)
+        HStack(alignment: .top, spacing: 12) {
+            Text(emoji)
+                .font(.system(size: 32))
+            
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(Color(hex: "#1A1A1A"))
+                
+                Text(description)
+                    .font(.system(size: 14, weight: .regular))
+                    .foregroundColor(Color(hex: "#888888"))
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 16)
-            .frame(minHeight: 64)
-            .background(Color.white)
-            .cornerRadius(14)
-            .overlay(
-                RoundedRectangle(cornerRadius: 14)
-                    .stroke(
-                        isSelected ? Color(hex: "#1A1A1A") : Color(hex: "#E5E5E5"),
-                        lineWidth: isSelected ? 2 : 1
-                    )
-            )
+            
+            Spacer()
         }
-        .buttonStyle(.plain)
     }
 }
 

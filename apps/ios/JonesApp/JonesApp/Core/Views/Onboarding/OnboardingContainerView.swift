@@ -66,7 +66,7 @@ struct OnboardingContainerView: View {
         case .scoreEducation:
             ONB18ScoreEducationView()
         case .connectCoach:
-            ONB19ConnectCoachView()
+            ONB19MessengerSelectionView()  // Updated to Clawdbot-agnostic "Connect Coach" flow
         case .complete:
             ONB20CompleteView()
         }

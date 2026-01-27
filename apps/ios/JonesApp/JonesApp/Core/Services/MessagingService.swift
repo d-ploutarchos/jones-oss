@@ -135,19 +135,9 @@ final class MessagingService: ObservableObject {
 
     private func openTelegramDeepLink(token: String) {
         #if os(iOS)
-        let botUsername = configuration.telegramBotUsername.replacingOccurrences(of: "@", with: "")
-
-        // Try tg:// scheme first (opens Telegram app directly)
-        if let tgURL = URL(string: "tg://resolve?domain=\(botUsername)&start=\(token)") {
-            UIApplication.shared.open(tgURL) { success in
-                if !success {
-                    // Fallback to https:// (opens in browser/app store)
-                    if let webURL = URL(string: "https://t.me/\(botUsername)?start=\(token)") {
-                        UIApplication.shared.open(webURL)
-                    }
-                }
-            }
-        }
+        // TODO: Replace with Clawdbot channel linking flow
+        // For now, this is a stub to prevent compilation errors
+        print("[MessagingService] Telegram deep link removed - implement Clawdbot channel linking")
         #endif
     }
 
