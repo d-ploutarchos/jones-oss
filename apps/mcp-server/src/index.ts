@@ -10,7 +10,8 @@
  *   GET  /health   - Health check (no auth)
  *
  * Authentication:
- *   Requires bearer token in Authorization header matching MCP_AUTH_TOKEN env var.
+ *   Requires bearer token in Authorization header matching MCP_AUTH_TOKEN env var
+ *   or a valid Convex API key.
  */
 
 import express, { Request, Response, NextFunction } from "express";
@@ -30,18 +31,22 @@ if (!convexUrl) {
 }
 
 const mcpAuthToken = process.env.MCP_AUTH_TOKEN;
-if (!mcpAuthToken) {
-  console.error("MCP_AUTH_TOKEN environment variable is required");
-  process.exit(1);
-}
 
 const convex = new ConvexHttpClient(convexUrl);
+
+declare global {
+  namespace Express {
+    interface Request {
+      userId?: string;
+    }
+  }
+}
 
 // =============================================================================
 // AUTH MIDDLEWARE
 // =============================================================================
 
-function requireAuth(req: Request, res: Response, next: NextFunction) {
+async function requireAuth(req: Request, res: Response, next: NextFunction) {
   const authHeader = req.headers.authorization;
   
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
@@ -50,11 +55,23 @@ function requireAuth(req: Request, res: Response, next: NextFunction) {
 
   const token = authHeader.substring(7); // Remove "Bearer " prefix
   
-  if (token !== mcpAuthToken) {
-    return res.status(403).json({ error: "Invalid authentication token" });
+  if (mcpAuthToken && token === mcpAuthToken) {
+    return next();
   }
 
-  next();
+  try {
+    const result = await convex.query("src/connect:validateApiKey", { apiKey: token });
+    if (!result.valid) {
+      return res.status(403).json({ error: result.error });
+    }
+
+    req.userId = result.userId;
+    await convex.mutation("src/connect:updateApiKeyLastUsed", { apiKey: token });
+    return next();
+  } catch (error) {
+    console.error("Auth validation failed", error);
+    return res.status(500).json({ error: "Authentication validation failed" });
+  }
 }
 
 // =============================================================================
