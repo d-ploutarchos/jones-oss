@@ -4,8 +4,8 @@ import { v } from "convex/values";
 /**
  * Metrics & Tools
  *
- * Query functions that the Letta agent uses to get user data.
- * These are the "tools" available to the AI coach.
+ * Query functions for user health data.
+ * Used by the iOS app dashboard and Clawdbot coaching skills.
  */
 
 // =============================================================================
