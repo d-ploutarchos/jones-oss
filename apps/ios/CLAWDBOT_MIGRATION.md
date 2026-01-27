@@ -13,10 +13,12 @@ The Jones iOS app has been migrated from the Letta+Telegram architecture to be C
 - Deep link to Telegram bot
 - Token-based linking flow
 
-**After:** `ONB19ConnectCoachView.swift`
+**After:** `ONB19MessengerSelectionView.swift` (updated in place)
 - Generic "Connect Coach" screen
 - Clawdbot-agnostic channel setup
 - No platform-specific deep links
+- Shows three channel features with emojis
+- Note: File renamed conceptually but kept same filename for Xcode project compatibility
 
 ### 2. Onboarding State
 
@@ -39,16 +41,22 @@ The Jones iOS app has been migrated from the Letta+Telegram architecture to be C
 
 ### 5. Messaging Service
 
-**Status:** To be updated (Phase 4 continuation)
-- Remove Telegram deep link logic
-- Remove link token flow
-- Update to Clawdbot channel linking (future work)
+**Status:** Partially updated (compilation errors fixed)
+- ✅ Removed `openTelegramDeepLink()` function (replaced with stub)
+- ⏳ Remove link token flow (future work)
+- ⏳ Update to Clawdbot channel linking (future work)
 
-### 6. Settings / Connected Accounts
+### 6. ContentView (Main Tab)
+
+**Status:** ✅ Updated (compilation errors fixed)
+- ✅ Removed `openTelegram()` function
+- ✅ Updated `launchChat()` to show connected accounts sheet (Clawdbot-agnostic)
+- Chat tab now opens settings sheet instead of Telegram deep link
+
+### 7. Settings / Connected Accounts
 
 **Status:** To be updated (Phase 4 continuation)
 - Update `SET03ConnectedAccountsView.swift` to show Clawdbot channel status
-- Remove "Open Telegram" CTAs
 - Add Clawdbot channel management UI
 
 ---
@@ -144,14 +152,16 @@ if viewModel.state.messengerType != nil || viewModel.state.coachConnected {
 
 ## Testing Checklist
 
+- [x] iOS app compiles without errors
 - [ ] New user onboarding completes successfully
-- [ ] ONB19ConnectCoachView displays correctly
+- [ ] ONB19MessengerSelectionView (Connect Coach) displays correctly
 - [ ] `coachConnected` field saves to UserDefaults
 - [ ] Progress syncs to Convex (onboardingProgress table)
 - [ ] Existing users can still complete onboarding
 - [ ] Settings screen doesn't crash (connected accounts)
 - [ ] Health data sync still works
 - [ ] Convex mutations use correct field names
+- [ ] Chat tab opens settings sheet (not Telegram)
 
 ---
 
