@@ -1,76 +1,253 @@
+# Jones Check-Ins
+
+**Version:** 1.0.0  
+**Author:** Jones Team  
+**Description:** Scheduled check-in templates for proactive coaching
+
 ---
-name: jones-checkins
-description: Automatic check-in schedules for Jones. Morning recovery, post-workout, sleep summaries.
-homepage: https://jones.fitness
----
 
-# jones-checkins
+## Overview
 
-Pre-configured cron jobs for automatic health check-ins.
+This skill defines scheduled check-ins for the Jones AI Coach using Clawdbot's cron system. It manages proactive outreach at key moments: morning recovery briefings, post-workout follow-ups, and weekly reviews.
 
-## Available Check-ins
+## Cron Templates
 
-### Morning Recovery (Default: 7:00 AM)
+### Morning Recovery Check-In
 
-Checks your sleep data and recovery score, sends a morning briefing.
+**Schedule:** Daily at user's wake time (typically 7:00 AM in user's timezone)  
+**Purpose:** Deliver morning briefing based on overnight recovery
 
+**Cron Config:**
 ```json
 {
-  "id": "jones-morning",
+  "name": "morning-recovery",
   "schedule": "0 7 * * *",
-  "task": "Check my sleep from last night and recovery score. Give me a brief morning health briefing and suggest whether today is good for a hard workout or if I should take it easy."
+  "timezone": "${USER_TIMEZONE}",
+  "action": "sendMorningBriefing"
 }
 ```
 
-### Post-Workout
+**Logic:**
+1. Check if user has synced sleep data
+2. If yes → fetch overnight summary (jones-core)
+3. Generate morning briefing (jones-coach template)
+4. Send to user via their connected channel
 
-Triggers when a new workout is detected in Convex.
+**Skip conditions:**
+- User in quiet hours
+- No sleep data available
+- User marked "do not disturb"
 
+---
+
+### Post-Workout Check-In
+
+**Schedule:** Event-triggered (workout completed) + 30-minute delay  
+**Purpose:** Acknowledge workout and provide recovery guidance
+
+**Cron Config:**
 ```json
 {
-  "id": "jones-post-workout",
-  "trigger": "webhook:workout_completed",
-  "task": "I just finished a workout: {workout_summary}. Give me quick feedback and recovery tips."
+  "name": "post-workout",
+  "trigger": "workout_completed",
+  "delay": "30m",
+  "action": "sendWorkoutInsight"
 }
 ```
 
-### Weekly Summary (Default: Sunday 8:00 PM)
+**Logic:**
+1. Wait 30 minutes after workout completion
+2. Fetch workout details (jones-core)
+3. Generate post-workout insight (jones-coach template)
+4. Send to user
 
-Reviews your week's health data and provides insights.
+**Skip conditions:**
+- User is in another workout
+- Workout was <10 minutes (likely invalid)
+- User opted out of post-workout messages
 
+---
+
+### Weekly Summary
+
+**Schedule:** Sunday at 8:00 PM (or Monday at 8:00 AM, user preference)  
+**Purpose:** Reflect on the week and set intentions
+
+**Cron Config:**
 ```json
 {
-  "id": "jones-weekly",
+  "name": "weekly-summary",
   "schedule": "0 20 * * 0",
-  "task": "Give me a weekly health summary: total workouts, average sleep, recovery trends, and suggestions for next week."
+  "timezone": "${USER_TIMEZONE}",
+  "action": "sendWeeklySummary"
 }
 ```
 
-## Setup
+**Logic:**
+1. Aggregate week's data (7 days)
+2. Fetch recent activity (jones-core)
+3. Generate weekly summary (jones-coach template)
+4. Send to user
 
-### Via Clawdbot Cron
+**Skip conditions:**
+- No activity data for the week
+- User marked "pause summaries"
 
-Add to your Clawdbot cron jobs:
+---
 
+## Convex Integration
+
+### Event Queue (agentEvents)
+
+Jones uses Convex's `agentEvents` table to queue proactive messages. The Clawdbot cron system should:
+
+1. **Poll for pending events:**
+   - Query `agentEvents.getPending()` for events with `status: "pending"`
+   - Filter by `userId` and `eventType`
+
+2. **Process events:**
+   - For each pending event, execute the corresponding action
+   - Mark event as `processing` while generating response
+   - Mark as `done` on successful send, `failed` on error
+
+3. **Event types:**
+   - `morning_recovery` → Morning briefing
+   - `workout_completed` → Post-workout insight
+   - `sleep_logged` → Sleep insight
+   - `weekly_summary` → Weekly review
+
+### Event Creation
+
+Events are created by Convex mutations:
+- `triggerMorning(userId, date)` → morning_recovery event
+- `triggerWorkoutCompleted(userId, workoutLogId)` → workout_completed event
+- `triggerSleepLogged(userId, sleepLogId)` → sleep_logged event
+
+Clawdbot crons process these events and deliver messages.
+
+---
+
+## Frequency Management
+
+### User Preferences
+
+Respect user's message frequency preferences:
+
+**Levels:**
+- `minimal` - Weekly summary only
+- `moderate` - Morning briefing + weekly summary (default)
+- `engaged` - Morning briefing + post-workout + weekly summary
+
+**Quiet Hours:**
+- Default: 22:00 - 07:00 (user's timezone)
+- Configurable per user
+
+**Pause State:**
+- User can pause all check-ins temporarily (vacation mode)
+- Duration: user-specified or 7 days default
+
+---
+
+## Cron Configuration Example
+
+**Clawdbot skill.json:**
+```json
+{
+  "crons": [
+    {
+      "name": "jones-morning-recovery",
+      "schedule": "0 7 * * *",
+      "timezone": "user",
+      "handler": "checkMorningRecovery",
+      "concurrency": 10,
+      "timeout": "5m"
+    },
+    {
+      "name": "jones-weekly-summary",
+      "schedule": "0 20 * * 0",
+      "timezone": "user",
+      "handler": "sendWeeklySummary",
+      "concurrency": 5,
+      "timeout": "10m"
+    }
+  ]
+}
+```
+
+**Handler Implementation:**
+```javascript
+// checkMorningRecovery handler
+async function checkMorningRecovery(userId) {
+  // 1. Check user preferences and quiet hours
+  const profile = await getProfile(userId);
+  if (profile.pausedUntil > Date.now()) return;
+  if (profile.messageFrequency === 'minimal') return;
+  
+  // 2. Check for pending morning_recovery event
+  const event = await agentEvents.getPending(userId, 'morning_recovery');
+  if (!event) return;
+  
+  // 3. Fetch overnight data
+  const summary = await mcp.call('metrics.getOvernightSummary', { userId });
+  const readiness = await mcp.call('metrics.getReadinessScore', { userId });
+  
+  // 4. Generate and send message
+  const message = generateMorningBriefing(profile, summary, readiness);
+  await sendMessage(userId, message);
+  
+  // 5. Mark event as done
+  await agentEvents.markDone(event._id);
+}
+```
+
+---
+
+## Testing Crons
+
+**Manual Trigger:**
 ```bash
-# In your Clawdbot workspace
-clawdbot cron add --schedule "0 7 * * *" --task "Check my Jones morning recovery and brief me"
+# Trigger a test morning briefing
+convex run src/dispatcher:triggerMorning --userId "user123" --date "2024-01-27"
+
+# Check pending events
+convex run src/agentEvents:getPending --userId "user123"
 ```
 
-### Via HEARTBEAT.md
+**Local Testing:**
+- Use Clawdbot's `/cron test` command to simulate scheduled runs
+- Verify event queue processing
+- Check message delivery to test channels
 
-Add Jones checks to your heartbeat routine:
+---
 
-```markdown
-# HEARTBEAT.md
+## Error Handling
 
-- [ ] If morning (6-9 AM) and haven't checked today: Get Jones morning briefing
-- [ ] If new workout detected: Provide post-workout feedback
-```
+**Failed Deliveries:**
+- Retry up to 3 times with exponential backoff
+- If all retries fail, mark event as `failed` and alert
+- Log failure reason for debugging
 
-## Customization
+**Data Unavailability:**
+- If sleep data missing → skip morning briefing, don't fail
+- If workout data incomplete → send partial insight
+- Never send empty or error messages to user
 
-Adjust schedules and prompts to match your routine:
-- Change wake time
-- Add midday check-ins
-- Customize the briefing style
+**Rate Limiting:**
+- Max 1 proactive message per hour per user
+- Max 3 proactive messages per day (configurable)
+- Respect Clawdbot's channel rate limits
+
+---
+
+## Dependencies
+
+- **jones-core:** MCP data access
+- **jones-coach:** Message templates
+- **Convex:** Event queue (`agentEvents`)
+- **User profiles:** Preferences and timezone
+
+## Future Enhancements
+
+- Adaptive timing (learn user's optimal check-in times)
+- Context-aware skip logic (e.g., skip morning briefing if user already messaged)
+- Multi-day event batching (summary of missed days)
