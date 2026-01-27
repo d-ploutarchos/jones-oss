@@ -1048,6 +1048,17 @@ export default defineSchema({
     .index("by_token", ["token"])
     .index("by_user", ["userId"]),
 
+  apiKeys: defineTable({
+    userId: v.id("profiles"),
+    key: v.string(),              // The API key (hashed or raw)
+    name: v.optional(v.string()), // "Clawdbot connection"
+    createdAt: v.number(),
+    lastUsedAt: v.optional(v.number()),
+    revokedAt: v.optional(v.number()),
+  })
+    .index("by_key", ["key"])
+    .index("by_user", ["userId"]),
+
   // ═══════════════════════════════════════════════════════════════════════════
   // PERSONAL RECORDS
   // ═══════════════════════════════════════════════════════════════════════════
