@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CONVEX_URL</key>
+	<string>https://marvelous-lemming-542.convex.cloud</string>
+	<key>CLERK_PUBLISHABLE_KEY</key>
+	<string>pk_test_ZGVmaW5pdGUtam9leS01OC5jbGVyay5hY2NvdW50cy5kZXYk</string>
+</dict>
+</plist>
