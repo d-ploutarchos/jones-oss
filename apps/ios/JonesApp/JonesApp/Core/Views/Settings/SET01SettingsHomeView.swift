@@ -4,6 +4,7 @@ import SwiftUI
 struct SET01SettingsHomeView: View {
     @EnvironmentObject var viewModel: SettingsViewModel
     @State private var showSignOutAlert = false
+    @State private var showClawdbotErrorAlert = false
     #if DEBUG
     @State private var showDebugAlert = false
     #endif
@@ -48,6 +49,11 @@ struct SET01SettingsHomeView: View {
             }
         } message: {
             Text("Are you sure you want to sign out?")
+        }
+        .alert("Connection Error", isPresented: $showClawdbotErrorAlert) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(viewModel.clawdbotError ?? "Failed to connect to Clawdbot")
         }
         #if DEBUG
         .alert("Debug Reset", isPresented: $showDebugAlert) {
@@ -126,10 +132,28 @@ struct SET01SettingsHomeView: View {
                         icon: "applewatch",
                         label: "Wearables",
                         subtitle: viewModel.wearableDisplayName,
+                        showDivider: true
+                    )
+                }
+                .buttonStyle(.plain)
+
+                Button(action: {
+                    Task {
+                        await viewModel.connectClawdbot()
+                        if viewModel.clawdbotError != nil {
+                            showClawdbotErrorAlert = true
+                        }
+                    }
+                }) {
+                    SettingsRow(
+                        icon: "sparkles",
+                        label: "Clawdbot",
+                        subtitle: viewModel.isConnectingClawdbot ? "Generating token..." : "Connect your AI assistant",
                         showDivider: false
                     )
                 }
                 .buttonStyle(.plain)
+                .disabled(viewModel.isConnectingClawdbot)
             }
             .background(Color(hex: "#F8F8FA"))
             .cornerRadius(JRadius.md)

@@ -261,6 +261,50 @@ class SettingsViewModel: ObservableObject {
         isLinkingMessenger = false
     }
 
+    // MARK: - Clawdbot Connection
+
+    @Published var isConnectingClawdbot: Bool = false
+    @Published var clawdbotError: String?
+
+    /// Connect to Clawdbot - generates token and opens Safari
+    func connectClawdbot() async {
+        isConnectingClawdbot = true
+        clawdbotError = nil
+
+        do {
+            // Create ConvexClient
+            let convexClient = ConvexClient(deploymentURL: AppConfiguration.shared.convexURL)
+
+            // Call mutation to generate connect token
+            struct GenerateTokenResult: Codable {
+                let token: String
+                let expiresAt: Double
+            }
+
+            let result: GenerateTokenResult = try await convexClient.mutation(
+                "src/connect:generateConnectToken",
+                args: [:]
+            )
+
+            // Open Safari to the connect page
+            let connectURL = URL(string: "https://jones.fitness/connect/\(result.token)")!
+
+            #if os(iOS)
+            await MainActor.run {
+                UIApplication.shared.open(connectURL)
+            }
+            #endif
+
+            print("[SettingsViewModel] Clawdbot connect URL opened: \(connectURL)")
+
+        } catch {
+            print("[SettingsViewModel] Failed to generate Clawdbot connect token: \(error)")
+            clawdbotError = "Failed to generate connection token. Please try again."
+        }
+
+        isConnectingClawdbot = false
+    }
+
     // MARK: - Messenger Disconnection
 
     @Published var isDisconnectingMessenger: Bool = false
