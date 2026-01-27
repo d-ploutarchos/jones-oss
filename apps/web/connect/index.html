@@ -158,8 +158,7 @@
     <main class="card">
       <h1>🏃 Connect Jones to Your Clawdbot</h1>
       <p>Copy this and paste it to your Clawdbot:</p>
-      <p class="label">Command</p>
-      <div class="code-box" id="command">/jones connect &lt;token&gt;</div>
+      <div class="code-box" id="command">Loading...</div>
       <div class="actions">
         <button id="copyBtn" type="button">📋 Copy to Clipboard</button>
         <span class="status" id="status"></span>
@@ -168,8 +167,8 @@
       <p class="label">What happens next</p>
       <ol>
         <li>Paste this into any chat with your Clawdbot.</li>
-        <li>Clawdbot will automatically configure Jones.</li>
-        <li>Your AI assistant now has access to your health data and becomes your personal fitness coach.</li>
+        <li>Your Clawdbot will run the command and configure Jones.</li>
+        <li>Your AI assistant now has access to your health data — try asking "How did I sleep last night?"</li>
       </ol>
       <p class="footnote" id="tokenHint"></p>
     </main>
@@ -180,11 +179,17 @@
       const copyBtn = document.getElementById("copyBtn");
       const tokenHint = document.getElementById("tokenHint");
 
+      const MCP_SERVER_URL = "https://jones-mcp-oss.fly.dev";
+      
       const match = window.location.pathname.match(/\/connect\/([^/]+)/);
       const token = match ? decodeURIComponent(match[1]) : "";
-      const command = token ? `/jones connect ${token}` : "/jones connect <token>";
+      
+      const instruction = token 
+        ? `Set up Jones fitness coaching for me. Run this command:\n\nmcporter config add jones --url ${MCP_SERVER_URL}/sse --header "Authorization=Bearer ${token}"\n\nThen try asking me: "How did I sleep last night?"`
+        : "Missing token. Return to the Jones app and tap Connect again.";
 
-      commandEl.textContent = command;
+      commandEl.textContent = instruction;
+      commandEl.style.whiteSpace = "pre-wrap";
 
       if (!token) {
         copyBtn.disabled = true;
@@ -227,7 +232,7 @@
       };
 
       copyBtn.addEventListener("click", async () => {
-        const success = await copyText(command);
+        const success = await copyText(instruction);
         if (success) {
           showStatus("Copied!");
         } else {
