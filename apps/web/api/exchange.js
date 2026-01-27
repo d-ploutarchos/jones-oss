@@ -1,5 +1,5 @@
 const CONVEX_URL = "https://exuberant-parakeet-137.convex.cloud";
-const MUTATION_PATH = "connect:validateAndExchangeToken";
+const MUTATION_PATH = "src/connect:validateAndExchangeToken";
 
 const readToken = (req) => {
   if (req.method === "GET" && req.query?.token) {
