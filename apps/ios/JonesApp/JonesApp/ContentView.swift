@@ -34,6 +34,8 @@ struct ContentView: View {
                 MainTabView()
             }
         }
+        .background(Color.white)
+        .ignoresSafeArea()
         // Show loading overlay while fetching profile after auth
         .overlay {
             if isLoadingProfile {
@@ -180,6 +182,8 @@ struct AuthFlowView: View {
                 )
             }
         }
+        .background(Color.white)
+        .ignoresSafeArea()
     }
 }
 
@@ -214,6 +218,7 @@ struct MainTabView: View {
             }
             .tag(1)
         }
+        .background(Color.white)
         .tint(JColors.textPrimary)
         .sheet(isPresented: $showMessagingSheet) {
             NavigationStack {
