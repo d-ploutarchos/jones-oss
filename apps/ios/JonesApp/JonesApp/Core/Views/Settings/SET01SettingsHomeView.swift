@@ -41,6 +41,7 @@ struct SET01SettingsHomeView: View {
             .padding(.bottom, JSpacing.screenBottom)
         }
         .background(Color.white)
+        .ignoresSafeArea(edges: .bottom)
         .navigationBarHidden(true)
         .alert("Sign Out", isPresented: $showSignOutAlert) {
             Button("Cancel", role: .cancel) {}
