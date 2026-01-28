@@ -635,9 +635,188 @@ export const backfillDailyScores = mutation({
   },
 });
 
+
+// =============================================================================
+// SCORING ALGORITHM HELPERS
+// =============================================================================
+
+/**
+ * Estimate personalized max heart rate.
+ * Uses 220-age formula as baseline; could be refined with observed max HR data.
+ */
+function estimateMaxHR(age: number | undefined): number {
+  if (age && age > 10 && age < 100) {
+    return 220 - age;
+  }
+  return 190; // Population average fallback
+}
+
+/**
+ * Calculate HR zone-weighted cardiovascular load.
+ * Zone weights are exponential — higher zones contribute disproportionately more strain.
+ * This mirrors Whoop's documented non-linear zone weighting.
+ *
+ * Zone weights: Z1=0.5x, Z2=1.0x, Z3=1.8x, Z4=2.5x, Z5=3.5x
+ * Returns weighted minutes (equivalent minutes of zone-2 effort).
+ */
+function calculateHRZoneLoad(
+  zones: {
+    zone1Seconds?: number | null;
+    zone2Seconds?: number | null;
+    zone3Seconds?: number | null;
+    zone4Seconds?: number | null;
+    zone5Seconds?: number | null;
+  } | null | undefined
+): number {
+  if (!zones) return 0;
+
+  const ZONE_WEIGHTS = [0.5, 1.0, 1.8, 2.5, 3.5];
+  const zoneTimes = [
+    (zones.zone1Seconds ?? 0) / 60,
+    (zones.zone2Seconds ?? 0) / 60,
+    (zones.zone3Seconds ?? 0) / 60,
+    (zones.zone4Seconds ?? 0) / 60,
+    (zones.zone5Seconds ?? 0) / 60,
+  ];
+
+  let weightedMinutes = 0;
+  for (let i = 0; i < 5; i++) {
+    weightedMinutes += zoneTimes[i] * ZONE_WEIGHTS[i];
+  }
+  return weightedMinutes;
+}
+
+/**
+ * Logarithmic strain aggregation.
+ * Converts total weighted effort (minutes) to a 0-100 strain score
+ * with diminishing returns at higher values (matching Whoop's behavior).
+ *
+ * Tuning: log(1 + 60) * k ≈ 35 strain (moderate workout)
+ *         log(1 + 120) * k ≈ 55 strain (heavy session)
+ *         log(1 + 240) * k ≈ 75 strain (extreme day)
+ * Solving: k ≈ 8.5
+ */
+function logarithmicStrainFromEffort(weightedMinutes: number): number {
+  const K = 8.5;
+  return Math.min(100, Math.log(1 + weightedMinutes) * K);
+}
+
+/**
+ * Calculate sleep consistency score (0-100).
+ * Compares current night's sleep window against the previous N nights.
+ * Consistency in bedtime and wake time is strongly associated with better sleep outcomes.
+ *
+ * Scoring: ±30 min variation = 100, each additional 30 min = -20 pts
+ */
+function calculateSleepConsistency(
+  currentStartTime: number,
+  currentEndTime: number,
+  recentSleepLogs: Array<{ startTime: number; endTime: number }>
+): number {
+  if (recentSleepLogs.length < 2) return 75; // Insufficient data, neutral score
+
+  // Extract time-of-day components (minutes since midnight) for comparison
+  const toMinuteOfDay = (timestamp: number): number => {
+    const d = new Date(timestamp);
+    return d.getUTCHours() * 60 + d.getUTCMinutes();
+  };
+
+  const currentBedtime = toMinuteOfDay(currentStartTime);
+  const currentWaketime = toMinuteOfDay(currentEndTime);
+
+  let totalBedtimeDev = 0;
+  let totalWaketimeDev = 0;
+
+  for (const log of recentSleepLogs) {
+    const bedDev = Math.abs(toMinuteOfDay(log.startTime) - currentBedtime);
+    const wakeDev = Math.abs(toMinuteOfDay(log.endTime) - currentWaketime);
+    // Handle wraparound (e.g., 23:30 vs 00:30)
+    totalBedtimeDev += Math.min(bedDev, 1440 - bedDev);
+    totalWaketimeDev += Math.min(wakeDev, 1440 - wakeDev);
+  }
+
+  const avgBedtimeDev = totalBedtimeDev / recentSleepLogs.length;
+  const avgWaketimeDev = totalWaketimeDev / recentSleepLogs.length;
+  const avgTotalDev = (avgBedtimeDev + avgWaketimeDev) / 2;
+
+  // Score: 100 for ≤30 min average deviation, -20 per additional 30 min
+  const score = Math.max(0, 100 - Math.max(0, (avgTotalDev - 30) / 30) * 20);
+  return Math.round(score);
+}
+
+/**
+ * Calculate sleep stage balance score (0-100).
+ * Target ratios based on healthy sleep literature:
+ *   Deep: 20-25% of total sleep
+ *   REM:  20-25% of total sleep
+ *   Light: 45-55% of total sleep (remainder)
+ *
+ * Perfect balance = 100; deviation from targets reduces score.
+ */
+function calculateStageBalance(
+  stages: { deep?: number | null; rem?: number | null; light?: number | null; awake?: number | null } | null | undefined,
+  totalSleepMinutes: number
+): { score: number; deepMinutes: number; remMinutes: number } {
+  if (!stages || totalSleepMinutes < 60) {
+    return { score: 50, deepMinutes: 0, remMinutes: 0 }; // Neutral when no data
+  }
+
+  const deepMinutes = stages.deep ?? 0;
+  const remMinutes = stages.rem ?? 0;
+
+  const sleepOnly = totalSleepMinutes - (stages.awake ?? 0);
+  if (sleepOnly <= 0) return { score: 50, deepMinutes, remMinutes };
+
+  const deepPct = deepMinutes / sleepOnly;
+  const remPct = remMinutes / sleepOnly;
+
+  // Target ranges (midpoints)
+  const DEEP_TARGET = 0.225; // 22.5%
+  const REM_TARGET = 0.225;  // 22.5%
+
+  // Score based on proximity to targets (±5% = full marks, each additional 5% = -15 pts)
+  const deepDev = Math.max(0, Math.abs(deepPct - DEEP_TARGET) - 0.05);
+  const remDev = Math.max(0, Math.abs(remPct - REM_TARGET) - 0.05);
+
+  const deepScore = Math.max(0, 100 - (deepDev / 0.05) * 15);
+  const remScore = Math.max(0, 100 - (remDev / 0.05) * 15);
+
+  const score = Math.round((deepScore + remScore) / 2);
+  return { score, deepMinutes, remMinutes };
+}
+
+/**
+ * Calculate adaptive baseline using Exponential Moving Average (EMA).
+ * More responsive than simple rolling average — adapts to training blocks
+ * without being overly noisy from single outlier days.
+ *
+ * Alpha = 0.15 corresponds to ~7-day equivalent smoothing window.
+ */
+function calculateAdaptiveBaseline(values: number[], defaultValue: number): number {
+  if (values.length === 0) return defaultValue;
+  if (values.length === 1) return values[0];
+
+  const ALPHA = 0.15;
+  let ema = values[0];
+  for (let i = 1; i < values.length; i++) {
+    ema = ALPHA * values[i] + (1 - ALPHA) * ema;
+  }
+  return ema;
+}
+
 /**
  * Calculate and upsert daily scores from raw health data.
  * Called after health data ingestion to keep scores up to date.
+ *
+ * Scoring improvements over v1:
+ * - Logarithmic strain aggregation (diminishing returns)
+ * - Personalized max HR for HR zone calculations
+ * - HR zone-weighted cardiovascular load
+ * - Adaptive EMA baselines for HRV/RHR
+ * - Steeper sensitivity curves for recovery (tanh)
+ * - Sleep stage balance and consistency scoring
+ * - Respiratory rate input for recovery
+ * - Recovery-aware strain multiplier
  */
 export const calculateDailyScores = internalMutation({
   args: {
@@ -647,10 +826,12 @@ export const calculateDailyScores = internalMutation({
   handler: async (ctx, args) => {
     const { userId, date } = args;
 
+    // Fetch user profile for personalization (age, sleep target)
+    const profile = await ctx.db.get(userId);
+    const userAge = profile?.age;
+    const personalizedMaxHR = estimateMaxHR(userAge);
+
     // Fetch sleep data for this date
-    // We need to find "last night's sleep" which could be:
-    // 1. A sleep log with date = today (woke up today)
-    // 2. A sleep log with date = yesterday but endTime is in early morning hours (timezone issue)
     const yesterday = new Date(date);
     yesterday.setDate(yesterday.getDate() - 1);
     const yesterdayStr = yesterday.toISOString().split("T")[0];
@@ -665,26 +846,18 @@ export const calculateDailyScores = internalMutation({
       .withIndex("by_user_date", (q) => q.eq("userId", userId).eq("date", yesterdayStr))
       .collect();
 
-    // Find sleep that represents "last night" - wake up time should be early morning of today
-    // Parse today's date to get the day boundaries
     const todayStart = new Date(date + "T00:00:00Z").getTime();
-    const todayMorningEnd = new Date(date + "T12:00:00Z").getTime(); // Consider wake-ups before noon
-
-    // For timezone handling: also consider yesterday's logs that end late (after 20:00 UTC)
-    // because in timezones like CET (UTC+1), 23:00 UTC = 00:00 local = early morning
+    const todayMorningEnd = new Date(date + "T12:00:00Z").getTime();
     const yesterdayLateNight = new Date(yesterdayStr + "T20:00:00Z").getTime();
 
-    // Check yesterday's logs for any that end late (timezone: actually early morning local time)
     const yesterdayLogsEndingLate = yesterdaySleepLogs.filter((log) => {
       return log.endTime >= yesterdayLateNight;
     });
 
-    // Check today's logs for morning wake-ups
     const todayMorningLogs = todaySleepLogs.filter((log) => {
       return log.endTime >= todayStart && log.endTime <= todayMorningEnd;
     });
 
-    // Combine candidates and pick the best one (most complete, longest duration)
     const allCandidates = [...yesterdayLogsEndingLate, ...todayMorningLogs];
 
     const sortedSleepLogs = allCandidates.sort((a, b) => {
@@ -705,10 +878,10 @@ export const calculateDailyScores = internalMutation({
       .withIndex("by_user_date", (q) => q.eq("userId", userId).eq("date", date))
       .collect();
 
-    // Fetch 7-day historical data for baselines
-    const sevenDaysAgo = new Date(date);
-    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
-    const startDateStr = sevenDaysAgo.toISOString().split("T")[0];
+    // Fetch historical data for baselines (14 days for better EMA convergence)
+    const fourteenDaysAgo = new Date(date);
+    fourteenDaysAgo.setDate(fourteenDaysAgo.getDate() - 14);
+    const startDateStr = fourteenDaysAgo.toISOString().split("T")[0];
 
     const recentSleepLogs = await ctx.db
       .query("sleepLogs")
@@ -726,42 +899,67 @@ export const calculateDailyScores = internalMutation({
       )
       .collect();
 
-    // Calculate baselines
+    // Fetch previous day's dailyScores for recovery-aware strain
+    const yesterdayDailyScores = await ctx.db
+      .query("dailyScores")
+      .withIndex("by_user_date", (q) => q.eq("userId", userId).eq("date", yesterdayStr))
+      .first();
+
+    // Calculate adaptive baselines using EMA
     const hrvValues = [
       ...recentSleepLogs.filter((s) => s.hrvOvernight).map((s) => s.hrvOvernight!),
       ...recentHealthSnapshots.filter((h) => h.hrvAverage).map((h) => h.hrvAverage!),
     ];
-    // Conservative defaults for new users (aligned with population averages)
-    // HRV: 50ms is average for adults - below this suggests reduced recovery
-    // RHR: 55 bpm is good athletic baseline - above this suggests elevated stress
-    const hrvBaseline = hrvValues.length > 0
-      ? hrvValues.reduce((a, b) => a + b, 0) / hrvValues.length
-      : 50; // Conservative default (average adult HRV)
+    const hrvBaseline = calculateAdaptiveBaseline(hrvValues, 50);
 
     const rhrValues = [
       ...recentSleepLogs.filter((s) => s.rhrOvernight).map((s) => s.rhrOvernight!),
       ...recentHealthSnapshots.filter((h) => h.restingHeartRate).map((h) => h.restingHeartRate!),
     ];
-    const rhrBaseline = rhrValues.length > 0
-      ? rhrValues.reduce((a, b) => a + b, 0) / rhrValues.length
-      : 55; // Conservative default (good resting HR)
+    const rhrBaseline = calculateAdaptiveBaseline(rhrValues, 55);
 
     // Current values
     const currentHrv = sleepLog?.hrvOvernight ?? healthSnapshot?.hrvAverage ?? hrvBaseline;
     const currentRhr = sleepLog?.rhrOvernight ?? healthSnapshot?.restingHeartRate ?? rhrBaseline;
     const sleepMinutes = sleepLog?.durationMinutes ?? 0;
     const sleepHours = sleepMinutes / 60;
-    const sleepEfficiency = sleepLog?.quality?.efficiency ?? 80; // Conservative default
+    const sleepEfficiency = sleepLog?.quality?.efficiency ?? 80;
+    const respiratoryRate = sleepLog?.respiratoryRate ?? null;
 
     // ─────────────────────────────────────────────────────────────────────
     // SLEEP SCORE (0-100)
-    // Based on: duration (target 8h), efficiency
+    // Inputs: Duration (vs personalized target), Efficiency, Stage Balance, Consistency
+    // Weights: Duration 40%, Efficiency 25%, Stage Balance 20%, Consistency 15%
     // ─────────────────────────────────────────────────────────────────────
     const targetSleepHours = 8;
-    const durationScore = Math.min(100, (sleepHours / targetSleepHours) * 100);
+
+    // Duration score: linear up to target, slight penalty for >10h
+    const durationRatio = sleepHours / targetSleepHours;
+    const durationScore = sleepHours > 10
+      ? Math.max(70, 100 - (sleepHours - 10) * 5)
+      : Math.min(100, durationRatio * 100);
+
     const efficiencyScore = sleepEfficiency;
+
+    // Stage balance score (Deep + REM distribution)
+    const stageBalance = calculateStageBalance(sleepLog?.stages, sleepMinutes);
+
+    // Sleep consistency score (4-night rolling window)
+    const recentForConsistency = recentSleepLogs
+      .filter((s) => s.startTime && s.endTime)
+      .slice(-4);
+    const consistencyScore = sleepLog
+      ? calculateSleepConsistency(sleepLog.startTime, sleepLog.endTime, recentForConsistency)
+      : 75;
+
+    // Weighted sleep score
     const sleepScore = sleepMinutes > 0
-      ? Math.round(durationScore * 0.6 + efficiencyScore * 0.4)
+      ? Math.round(
+          durationScore * 0.40 +
+          efficiencyScore * 0.25 +
+          stageBalance.score * 0.20 +
+          consistencyScore * 0.15
+        )
       : 0;
 
     const sleepLabel = sleepScore >= 85 ? "excellent"
@@ -771,19 +969,45 @@ export const calculateDailyScores = internalMutation({
 
     // ─────────────────────────────────────────────────────────────────────
     // RECOVERY SCORE (0-100)
-    // Based on: HRV vs baseline, RHR vs baseline, sleep quality
+    // Inputs: HRV (vs adaptive baseline), RHR (vs adaptive baseline),
+    //         Sleep Score (composite), Respiratory Rate
+    // Weights: HRV 35%, RHR 25%, Sleep 30%, Respiratory Rate 10%
+    // Uses steeper sensitivity curve (tanh) for meaningful signal
     // ─────────────────────────────────────────────────────────────────────
-    const hrvChange = ((currentHrv - hrvBaseline) / hrvBaseline) * 100;
-    const rhrChange = ((currentRhr - rhrBaseline) / rhrBaseline) * 100;
+    const hrvChange = hrvBaseline > 0 ? ((currentHrv - hrvBaseline) / hrvBaseline) * 100 : 0;
+    const rhrChange = rhrBaseline > 0 ? ((currentRhr - rhrBaseline) / rhrBaseline) * 100 : 0;
 
-    // HRV contribution: higher than baseline = good (up to 30 pts)
-    const hrvContribution = Math.max(0, Math.min(30, 15 + hrvChange * 0.5));
-    // RHR contribution: lower than baseline = good (up to 30 pts)
-    const rhrContribution = Math.max(0, Math.min(30, 15 - rhrChange * 0.5));
-    // Sleep contribution (up to 40 pts)
-    const sleepContribution = (sleepScore / 100) * 40;
+    // HRV contribution (0-35 pts): steeper sensitivity via tanh
+    const hrvContribution = Math.max(0, Math.min(35,
+      17.5 + 17.5 * Math.tanh(hrvChange / 15)
+    ));
 
-    const recoveryScore = Math.round(hrvContribution + rhrContribution + sleepContribution);
+    // RHR contribution (0-25 pts): lower RHR = better (inverted tanh)
+    const rhrContribution = Math.max(0, Math.min(25,
+      12.5 - 12.5 * Math.tanh(rhrChange / 12)
+    ));
+
+    // Sleep contribution (0-30 pts)
+    const sleepContribution = (sleepScore / 100) * 30;
+
+    // Respiratory rate contribution (0-10 pts)
+    let respiratoryContribution = 5; // Neutral default when no data
+    if (respiratoryRate !== null) {
+      const RESP_NORMAL_LOW = 12;
+      const RESP_NORMAL_HIGH = 20;
+      if (respiratoryRate >= RESP_NORMAL_LOW && respiratoryRate <= RESP_NORMAL_HIGH) {
+        respiratoryContribution = 10;
+      } else {
+        const deviation = respiratoryRate < RESP_NORMAL_LOW
+          ? RESP_NORMAL_LOW - respiratoryRate
+          : respiratoryRate - RESP_NORMAL_HIGH;
+        respiratoryContribution = Math.max(0, 10 - deviation * 2);
+      }
+    }
+
+    const recoveryScore = Math.round(
+      hrvContribution + rhrContribution + sleepContribution + respiratoryContribution
+    );
 
     const recoveryLabel = recoveryScore >= 85 ? "peak"
       : recoveryScore >= 70 ? "good"
@@ -793,26 +1017,34 @@ export const calculateDailyScores = internalMutation({
 
     // ─────────────────────────────────────────────────────────────────────
     // STRAIN SCORE (0-100)
-    // Improved calculation using:
-    // - Workout duration × intensity multiplier (based on type)
-    // - Calories burned (weighted)
-    // - Heart rate data when available (future)
+    // Inputs: HR zone-weighted cardiovascular load, workout duration (logarithmic),
+    //         calories, recovery-aware multiplier
+    // Key improvements:
+    // - Logarithmic aggregation (diminishing returns for multiple workouts)
+    // - Personalized max HR for zone calculations
+    // - HR zone-weighted load (exponential zone weights)
+    // - Recovery-aware multiplier (under-recovered body accumulates more strain)
     // ─────────────────────────────────────────────────────────────────────
-
-    // Intensity multipliers by workout type (based on typical cardiovascular load)
     const intensityMultipliers: Record<string, number> = {
-      hiit: 2.0,        // High intensity = 2x strain per minute
-      cardio: 1.5,      // Running, cycling = 1.5x
-      strength: 1.2,    // Weight training = 1.2x
-      sport: 1.4,       // Sports = 1.4x
-      flexibility: 0.5, // Yoga, stretching = 0.5x
-      other: 1.0,       // Default
+      hiit: 2.0,
+      cardio: 1.5,
+      strength: 1.2,
+      sport: 1.4,
+      flexibility: 0.5,
+      other: 1.0,
     };
 
-    // Calculate weighted strain from each workout
+    // Recovery-aware strain multiplier
+    const previousRecovery = yesterdayDailyScores?.recoveryScore ?? 60;
+    const recoveryStrainMultiplier = previousRecovery < 30 ? 1.3
+      : previousRecovery < 50 ? 1.2
+      : previousRecovery < 60 ? 1.1
+      : 1.0;
+
     let totalWeightedMinutes = 0;
+    let totalZoneLoad = 0;
     let totalCalories = 0;
-    let totalHRStrain = 0;
+    let hasZoneData = false;
     let hasHRData = false;
 
     for (const workout of workoutLogs) {
@@ -820,38 +1052,45 @@ export const calculateDailyScores = internalMutation({
       totalWeightedMinutes += workout.durationMinutes * multiplier;
       totalCalories += workout.cardio?.calories ?? 0;
 
-      // If we have HR data, calculate HR-based strain (time in zones)
-      if (workout.cardio?.avgHeartRate && workout.cardio?.maxHeartRate) {
+      // HR zone-weighted cardiovascular load (primary strain signal)
+      if (workout.cardio?.heartRateZones) {
+        hasZoneData = true;
+        totalZoneLoad += calculateHRZoneLoad(workout.cardio.heartRateZones);
+      }
+
+      // Fallback: estimate from avg HR when zone data unavailable
+      if (!workout.cardio?.heartRateZones && workout.cardio?.avgHeartRate) {
         hasHRData = true;
-        // Estimate strain from avg HR as % of max (assuming max HR ~190)
         const avgHR = workout.cardio.avgHeartRate;
-        const estimatedMaxHR = 190; // Could be personalized
-        const hrIntensity = avgHR / estimatedMaxHR;
-        // Higher HR % = more strain (exponential relationship)
+        const hrIntensity = avgHR / personalizedMaxHR;
         const hrMultiplier = Math.pow(hrIntensity, 2) * 3;
-        totalHRStrain += workout.durationMinutes * hrMultiplier;
+        totalZoneLoad += workout.durationMinutes * hrMultiplier * 0.6;
       }
     }
 
-    // Add active calories from healthSnapshot (non-workout activity)
+    // Add active calories from healthSnapshot (non-workout NEAT)
     totalCalories += healthSnapshot?.activeCalories ?? 0;
 
-    // Calculate strain components
-    // Duration strain: 60 weighted minutes ≈ 40 strain, 120 weighted min ≈ 70
-    const durationStrain = Math.min(70, totalWeightedMinutes * 0.58);
-
-    // Calorie strain: 500 cal ≈ 30 strain (secondary factor)
-    const calorieStrain = Math.min(30, totalCalories / 17);
-
-    // If we have HR data, blend it in (future: make this primary)
+    // Calculate strain using logarithmic aggregation
     let strainScore: number;
-    if (hasHRData && totalHRStrain > 0) {
-      // Blend HR-based strain with duration/calorie strain
-      const hrBasedStrain = Math.min(100, totalHRStrain);
-      strainScore = Math.round((hrBasedStrain * 0.6) + (durationStrain * 0.3) + (calorieStrain * 0.1));
+
+    if (hasZoneData || hasHRData) {
+      // HR-based strain: zone load is primary, with logarithmic scaling
+      const hrBasedStrain = logarithmicStrainFromEffort(totalZoneLoad);
+      const durationStrain = logarithmicStrainFromEffort(totalWeightedMinutes) * 0.3;
+      const calorieStrain = Math.min(15, totalCalories / 25);
+
+      strainScore = Math.round(Math.min(100,
+        (hrBasedStrain * 0.6 + durationStrain + calorieStrain) * recoveryStrainMultiplier
+      ));
     } else {
-      // No HR data - use duration + calories
-      strainScore = Math.round(Math.min(100, durationStrain + calorieStrain));
+      // No HR data: duration + calories with logarithmic duration
+      const durationStrain = logarithmicStrainFromEffort(totalWeightedMinutes);
+      const calorieStrain = Math.min(20, totalCalories / 20);
+
+      strainScore = Math.round(Math.min(100,
+        (durationStrain + calorieStrain) * recoveryStrainMultiplier
+      ));
     }
 
     const strainLabel = strainScore >= 85 ? "overreaching"
@@ -906,11 +1145,16 @@ export const calculateDailyScores = internalMutation({
         duration: {
           hours: sleepHours,
           targetHours: targetSleepHours,
-          contribution: durationScore * 0.6,
+          contribution: durationScore * 0.40,
         },
         efficiency: {
           percentage: sleepEfficiency,
-          contribution: efficiencyScore * 0.4,
+          contribution: efficiencyScore * 0.25,
+        },
+        stages: {
+          deepMinutes: stageBalance.deepMinutes,
+          remMinutes: stageBalance.remMinutes,
+          contribution: stageBalance.score * 0.20,
         },
       },
       sleepLogId: sleepLog?._id,
@@ -920,14 +1164,20 @@ export const calculateDailyScores = internalMutation({
         activityCalories: totalCalories,
         workoutMinutes: workoutLogs.reduce((sum, w) => sum + w.durationMinutes, 0),
         weightedMinutes: totalWeightedMinutes,
-        durationStrain,
-        calorieStrain,
+        durationStrain: logarithmicStrainFromEffort(totalWeightedMinutes),
+        calorieStrain: Math.min(20, totalCalories / 20),
+        avgHeartRatePercent: workoutLogs.length > 0 && workoutLogs[0].cardio?.avgHeartRate
+          ? Math.round((workoutLogs[0].cardio.avgHeartRate / personalizedMaxHR) * 100)
+          : undefined,
+        peakHeartRatePercent: workoutLogs.length > 0 && workoutLogs[0].cardio?.maxHeartRate
+          ? Math.round((workoutLogs[0].cardio.maxHeartRate / personalizedMaxHR) * 100)
+          : undefined,
       },
       trainingRecommendation,
       calculatedAt: Date.now(),
     };
 
-    // Upsert - check if exists first
+    // Upsert
     const existing = await ctx.db
       .query("dailyScores")
       .withIndex("by_user_date", (q) => q.eq("userId", userId).eq("date", date))

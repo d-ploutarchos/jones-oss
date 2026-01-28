@@ -324,7 +324,7 @@ export const getRecentActivity = query({
         list: sortedWorkouts.map((w) => {
           const multiplier = intensityMultipliers[w.type] ?? 1.0;
           const weightedMinutes = w.durationMinutes * multiplier;
-          const strainContribution = Math.round(weightedMinutes * 0.58);
+          const strainContribution = Math.round(Math.min(100, Math.log(1 + weightedMinutes) * 8.5));
           return {
             date: w.date,
             type: w.type,
